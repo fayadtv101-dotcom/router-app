@@ -1,0 +1,113 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/fayad/router
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.fayad.router'
+              compileSdk 34
+              defaultConfig { applicationId 'com.fayad.router'; minSdk 23; targetSdk 34; versionCode 1; versionName '1.0' }
+              compileOptions { encoding 'UTF-8' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="Router App" android:usesCleartextTraffic="true"
+                android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/fayad/router/MainActivity.java <<'EOF'
+          package com.fayad.router;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.*;
+          import android.widget.*;
+          import java.util.Collections;
+          import java.util.regex.*;
+
+          public class MainActivity extends Activity {
+              static final String HOME = "http://192.168.0.1/";
+              WebView web;
+              String base; // address with the session key, known after login
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  LinearLayout bar = new LinearLayout(this);
+                  addButton(bar, "الرئيسية", null);
+                  addButton(bar, "الأجهزة", "WlanStationRpm.htm");
+                  addButton(bar, "الباسورد", "WlanSecurityRpm.htm");
+                  addButton(bar, "ريستارت", "SysRebootRpm.htm");
+                  root.addView(bar);
+
+                  web = new WebView(this);
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setDomStorageEnabled(true);
+                  web.getSettings().setUseWideViewPort(true);
+                  web.getSettings().setLoadWithOverviewMode(true);
+                  web.getSettings().setBuiltInZoomControls(true);
+                  web.getSettings().setDisplayZoomControls(false);
+                  web.setWebChromeClient(new WebChromeClient());
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
+                          Matcher m = Pattern.compile("^(http://192\\.168\\.0\\.1/[A-Z]+/userRpm/)").matcher(url);
+                          if (m.find()) base = m.group(1);
+                      }
+                  });
+                  root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+                  setContentView(root);
+                  web.loadUrl(HOME);
+              }
+
+              void addButton(LinearLayout bar, String label, final String page) {
+                  Button b = new Button(this);
+                  b.setText(label);
+                  b.setOnClickListener(v -> {
+                      if (page == null) {
+                          base = null;
+                          web.loadUrl(HOME);
+                      } else if (base == null) {
+                          Toast.makeText(this, "سجل دخول الأول", Toast.LENGTH_SHORT).show();
+                      } else {
+                          web.loadUrl(base + page, Collections.singletonMap("Referer", base + "Index.htm"));
+                      }
+                  });
+                  bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+              }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: router-app
+          path: app/build/outputs/apk/debug/app-debug.apk
